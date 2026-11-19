@@ -1,6 +1,6 @@
 # Cosmic Cutz design QA
 
-**Final result: blocked**
+**Final result: visual QA blocked; build and packaging tests passed**
 
 ## Comparison setup
 
@@ -17,6 +17,8 @@
 
 The required browser capture and interaction review could not run. The computer-use browser bridge returned `Computer Use native pipe is unavailable: failed to connect native pipe`, and no alternate browser surface was available in this session. Therefore, there is no rendered screenshot to compare with the three screen references.
 
+The bridge was retried on 2026-11-19; `sky.list_apps` still returned `Computer Use native pipe is unavailable: failed to connect native pipe: The system cannot find the file specified`.
+
 ## Findings
 
 - [P1] Visual comparison is blocked. Fonts, spacing, color tokens, image crops, content density, and responsive layout have not been checked against the rendered implementation.
@@ -25,7 +27,7 @@ The required browser capture and interaction review could not run. The computer-
 ## Build evidence
 
 - `npm run build` completed successfully with Vite and prepared the Sites output artifacts.
-- Automated tests were not run.
+- `npm run test:sites` completed successfully: 4 passed, 0 failed. These tests cover Sites packaging and routing, not the media-processing product flow.
 
 ## Required next checks
 
