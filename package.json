@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/run-dev.mjs",
+    "dev:ui": "vite --host 127.0.0.1",
+    "dev:backend": "node scripts/run-backend.mjs",
+    "setup:backend": "node scripts/setup-backend.mjs",
     "build": "vite build && node scripts/prepare-sites-build.mjs",
     "preview": "vite preview",
     "test:sites": "node --test tests/sites-worker.test.mjs"

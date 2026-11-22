@@ -16,3 +16,6 @@ projects/
 exports/
 cache/
 tmp/
+
+backend/.venv/
+*.log

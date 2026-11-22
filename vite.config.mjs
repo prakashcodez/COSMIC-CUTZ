@@ -9,8 +9,16 @@ export default defineConfig({
     include: ["react", "react-dom/client"],
   },
   server: {
-    host: "0.0.0.0",
-    allowedHosts: ["terminal.local"],
+    port: 5173,
+    strictPort: true,
+    host: "127.0.0.1",
+    allowedHosts: ["localhost", "127.0.0.1", "terminal.local"],
+    proxy: {
+      "/api": {
+        target: "http://127.0.0.1:8765",
+        changeOrigin: false,
+      },
+    },
     warmup: {
       clientFiles: ["./src/main.jsx"],
     },
