@@ -77,11 +77,27 @@ def inspect(path: Path) -> dict:
 
 def make_thumbnail(source: Path, destination: Path, at_seconds: float):
     destination.parent.mkdir(parents=True, exist_ok=True)
-    run([
-        command_path("ffmpeg") or "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0, at_seconds):.3f}",
-        "-i", str(source), "-frames:v", "1", "-vf", "scale=720:-2:force_original_aspect_ratio=decrease",
-        "-q:v", "3", str(destination),
-    ], timeout=120)
+    try:
+        run([
+            command_path("ffmpeg") or "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0, at_seconds):.3f}",
+            "-i", str(source), "-frames:v", "1", "-vf", "scale=720:-2:force_original_aspect_ratio=decrease",
+            "-q:v", "3", str(destination),
+        ], timeout=120)
+    except Exception:
+        # Fallback to seeking after -i or first frame if timestamp offset occurs
+        try:
+            run([
+                command_path("ffmpeg") or "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(source), "-ss", f"{max(0, at_seconds):.3f}",
+                "-frames:v", "1", "-vf", "scale=720:-2:force_original_aspect_ratio=decrease",
+                "-q:v", "3", str(destination),
+            ], timeout=120)
+        except Exception:
+            run([
+                command_path("ffmpeg") or "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(source), "-frames:v", "1", "-vf", "scale=720:-2:force_original_aspect_ratio=decrease",
+                "-q:v", "3", str(destination),
+            ], timeout=120)
 
 
 def stream_thumbnail(project_dir: Path, thumbnail_name: str) -> Path:

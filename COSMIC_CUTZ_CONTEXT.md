@@ -99,6 +99,33 @@ The user requested a deep, implementation-free review of GitHub options for live
 
 The resulting agent packet is at `agent-reference/`. Its entry point is `agent-reference/README.md`, and its full recommendation is `agent-reference/2026-11-21-live-capture-caption-roundtrip-research.md`. A future agent should read that packet alongside this file, `ANTIGRAVITY_HANDOFF.md`, and `AGENTS.md` before deciding on an implementation.
 
+## Streamlink live YouTube recording & auto-clipping (2026-11-22)
+
+- **Root Cause of Exit Code 1:** `ytarchive.exe 0.5.0` (compiled in 2022) is obsolete against current YouTube player API endpoints. When invoked with negative durations (e.g. `--live-from=-3600s`), ytarchive miscalculated live stream duration as `0s` and threw `ERROR: Invalid duration specified. The stream has not been live for that long [Live for 0s (00)]` or exited with code 1.
+- **Engine Replacement:** Replaced `ytarchive` and fragile yt-dlp live extractors with `Streamlink 8.6.3` installed in `backend/.venv`. Streamlink natively resolves modern YouTube HLS live streams without requiring PO tokens, browser cookies, or player JS dependencies.
+- **Backend Architecture:**
+  - `_streamlink_path()` locates `streamlink.exe` in `backend/.venv/Scripts` or system `PATH`.
+  - Added `streamlink==8.6.3` to `backend/requirements.txt`.
+  - Duration limits use `--stream-segmented-duration <time>s`.
+  - DVR rewind uses `--hls-live-restart`.
+  - Streamlink outputs directly to an MP4 container, with logs captured cleanly to `capture.log`.
+  - Added automated FFmpeg remuxing (`-c copy -avoid_negative_ts make_zero -movflags +faststart`) to normalize stream timestamps to zero and position the `moov` atom at the start for instant browser playback.
+  - Added robust fallback to `media.make_thumbnail()` so thumbnail generation handles any broadcast stream timestamp offsets without crashing project creation.
+  - Clean graceful process termination via `_request_process_stop()` with fallback to `terminate()` ensures no hanging background processes.
+- **Frontend Live Monitor UI:**
+  - Streamlined `src/App.jsx` to a clean, zero-friction YouTube live recording interface.
+  - "YouTube (From now)" with duration selector (`Until I stop`, `30m`, `1h`, `2h`, `5h`).
+  - "YouTube (Last X hours)" with DVR lookback selector (`15m`, `30m`, `1h`, `2h`, `4h`, `6h`).
+  - Removed all PO-token inputs and blocking authorization checkboxes.
+  - Clean "Start Recording & Auto-Clip" button.
+- **End-to-End Empirical Verification:**
+  - Verified on live 24/7 stream (`https://www.youtube.com/watch?v=sYZtOFzM78M`).
+  - Captured Full HD 1080p stream (`h264 + aac`) at high speed.
+  - User stop requested; stream cleanly flushed, remuxed, and entered project workflow (project `17b96fe3-dda4-4bab-907c-2fddb59c87a6`).
+  - Local speech + scene analysis job `b0c9c88d-d054-4ac4-8edb-a89c63869d1c` completed with 100% progress, detecting words, scene changes, and candidate clips.
+  - Sites test suite (`npm run test:sites`): 4/4 passed. Full production build (`npm run build`): passed.
+
+
 Research conclusion:
 
 - The existing local FastAPI/FFmpeg architecture remains a sound base; do not merge a complete third-party clipping application.

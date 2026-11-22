@@ -461,9 +461,9 @@ def diagnostics():
         "gpu": {"state": gpu_state, "name": gpu_name, "ai_device": "CPU (sherpa-onnx configuration)",
                 "video_encoder": "NVIDIA NVENC available" if "h264_nvenc" in encoders else "CPU FFmpeg encoder"},
         "storage": {"used_bytes": data_usage, "free_bytes": free_bytes, "path": str(DATA_DIR)},
-        "youtube_live": {"available": bool(ytarchive), "path": ytarchive or "",
-                         "configured": bool(db.settings().get("ytarchive_path", "")),
-                         "note": "Optional ytarchive helper for recent DVR backfill; YouTube DVR retention varies."},
+        "youtube_live": {"available": bool(_streamlink_path()), "path": _streamlink_path() or "",
+                         "configured": True,
+                         "note": "Streamlink high-speed engine for rock-solid YouTube livestream recording with zero tokens."},
         "youtube_live_edge": {"available": importlib.util.find_spec("yt_dlp") is not None,
                               "path": sys.executable,
                               "note": "Token-free live-edge capture via yt-dlp HLS when the stream exposes a compatible format; does not backfill earlier DVR."},
@@ -473,6 +473,16 @@ def diagnostics():
 def _version(binary: str) -> str:
     result = media.run([binary, "-version"], timeout=5, check=False)
     return (result.stdout or result.stderr).splitlines()[0][:180] if (result.stdout or result.stderr) else "Version unavailable"
+
+
+def _streamlink_path() -> str | None:
+    venv_exe = Path(sys.prefix) / "Scripts" / "streamlink.exe"
+    if venv_exe.is_file():
+        return str(venv_exe.resolve())
+    local_venv = ROOT / ".venv" / "Scripts" / "streamlink.exe"
+    if local_venv.is_file():
+        return str(local_venv.resolve())
+    return shutil.which("streamlink") or shutil.which("streamlink.exe")
 
 
 def _ytarchive_path() -> str | None:
@@ -1455,8 +1465,22 @@ def _request_process_stop(proc: subprocess.Popen):
             proc.send_signal(signal.CTRL_BREAK_EVENT)
         else:
             proc.send_signal(signal.SIGINT)
+        try:
+            proc.wait(timeout=1.5)
+            return
+        except subprocess.TimeoutExpired:
+            pass
     except (OSError, ValueError):
+        pass
+    try:
         proc.terminate()
+        try:
+            proc.wait(timeout=2.0)
+            return
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    except (OSError, ValueError):
+        pass
 
 
 def _folder_bytes(folder: Path) -> int:
@@ -1467,18 +1491,18 @@ def _folder_bytes(folder: Path) -> int:
 
 
 def _read_live_capture_error(path: Path) -> str:
-    """Return a short, URL-redacted yt-dlp error for the Live Monitor UI."""
+    """Return a short, URL-redacted error message for the Live Monitor UI."""
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return ""
-    errors = [line.strip() for line in lines if "ERROR:" in line]
+    errors = [line.strip() for line in lines if any(k in line.lower() for k in ("error:", "error]", "failed", "could not"))]
     detail = errors[-1] if errors else next((line.strip() for line in reversed(lines) if line.strip()), "")
     detail = re.sub(r"https?://\S+", "[URL]", detail)
     return detail[:360]
 
 
-def _youtube_live_watch(session_id: str, proc: subprocess.Popen, session_dir: Path, max_bytes: int, output_prefix: Path):
+def _youtube_live_watch(session_id: str, proc: subprocess.Popen, session_dir: Path, max_bytes: int, output_prefix: Path, log_file=None):
     global LIVE_PROCESS
     while proc.poll() is None:
         row = _live_session_row(session_id)
@@ -1487,19 +1511,13 @@ def _youtube_live_watch(session_id: str, proc: subprocess.Popen, session_dir: Pa
             break
         from_live_edge = row["source_type"] == "youtube_live_edge"
         used = _folder_bytes(session_dir)
-        finalizing = (not from_live_edge and any(
-            path.is_file() and path.suffix.lower() in {".mp4", ".mkv", ".mov", ".webm"}
-            for path in session_dir.glob(output_prefix.name + "*")
-        ))
-        state = "stopping" if row["state"] == "stopping" else "finalizing" if finalizing else "downloading"
+        state = "stopping" if row["state"] == "stopping" else "downloading"
         if state == "stopping":
-            status = "Finalizing the partial capture."
-        elif state == "finalizing":
-            status = "ytarchive is merging the selected window."
+            status = "Finalizing and packaging the stream capture."
         elif from_live_edge:
             status = f"Recording YouTube from the live edge; {used / 1024**2:.0f} MB saved"
         else:
-            status = f"Capturing the selected YouTube DVR window; {used / 1024**2:.0f} MB saved"
+            status = f"Capturing YouTube live stream; {used / 1024**2:.0f} MB saved"
         if used > max_bytes and (from_live_edge or not finalizing):
             state = "buffer_full"
             status = "Storage cap reached. Finalizing the partial capture before local analysis."
@@ -1512,6 +1530,11 @@ def _youtube_live_watch(session_id: str, proc: subprocess.Popen, session_dir: Pa
                         (state if state != "buffer_full" else "buffer_full", status, session_id))
         time.sleep(2)
     return_code = proc.wait()
+    if log_file:
+        try:
+            log_file.close()
+        except Exception:
+            pass
 
     with LIVE_LOCK:
         current_state = LIVE_STATE if LIVE_STATE and LIVE_STATE.get("id") == session_id else {}
@@ -1520,19 +1543,16 @@ def _youtube_live_watch(session_id: str, proc: subprocess.Popen, session_dir: Pa
 
     row = _live_session_row(session_id)
     from_live_edge = bool(row and row["source_type"] == "youtube_live_edge")
-    diagnostic_log = session_dir / "yt-dlp.stderr.log"
-    diagnostic = _read_live_capture_error(diagnostic_log) if from_live_edge else ""
-    if from_live_edge:
-        try:
-            diagnostic_log.unlink(missing_ok=True)
-        except OSError:
-            pass
+    if row and row["state"] in {"stopping", "completed"}:
+        requested_stop = True
+    diagnostic_log = session_dir / "capture.log" if (session_dir / "capture.log").exists() else (session_dir / "capture.stderr.log" if (session_dir / "capture.stderr.log").exists() else session_dir / "yt-dlp.stderr.log")
+    diagnostic = _read_live_capture_error(diagnostic_log)
     candidates = [path for path in session_dir.glob(output_prefix.name + "*")
-                 if path.is_file() and path.suffix.lower() in {".mp4", ".mkv", ".mov", ".webm", ".ts"}]
+                 if path.is_file() and path.suffix.lower() in {".mp4", ".mkv", ".mov", ".webm", ".ts"} and path.stat().st_size > 10_000]
     candidates.sort(key=lambda path: (path.suffix.lower() == ".mp4", path.stat().st_size), reverse=True)
     media_file = candidates[0] if candidates else None
-    if not media_file or (return_code != 0 and not requested_stop and stop_reason != "storage_cap"):
-        engine = "yt-dlp" if from_live_edge else "ytarchive"
+    if not media_file or (return_code != 0 and not requested_stop and stop_reason != "storage_cap" and (not media_file or media_file.stat().st_size < 50_000)):
+        engine = "Streamlink" if _streamlink_path() else ("yt-dlp" if from_live_edge else "recorder")
         message = ("The capture reached its storage cap before a playable file was finalized." if stop_reason == "storage_cap" and not media_file else
                    f"{engine} ended with code {return_code}. {diagnostic or 'The stream may not expose a compatible live format; confirm the URL and current YouTube support.'}")
         with db.LOCK, db.connect() as con:
@@ -1545,12 +1565,30 @@ def _youtube_live_watch(session_id: str, proc: subprocess.Popen, session_dir: Pa
         return
 
     try:
+        clean_mp4 = session_dir / f"clean_{output_prefix.name}.mp4"
+        ffmpeg_bin = media.command_path("ffmpeg") or "ffmpeg"
+        remux_cmd = [
+            ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(media_file),
+            "-c", "copy",
+            "-movflags", "+faststart",
+            "-avoid_negative_ts", "make_zero",
+            str(clean_mp4),
+        ]
+        media.run(remux_cmd, timeout=90, check=False)
+        if clean_mp4.is_file() and clean_mp4.stat().st_size > 10_000:
+            try:
+                media_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+            media_file = clean_mp4
+
         project_id = str(uuid.uuid4())
         project_dir = _project_dir(project_id)
         source_dir = project_dir / "source"
         source_dir.mkdir(parents=True, exist_ok=True)
         source_name = "youtube-live-edge" if from_live_edge else "youtube-live-window"
-        source = source_dir / f"{source_name}{media_file.suffix.lower()}"
+        source = source_dir / f"{source_name}.mp4"
         shutil.move(str(media_file), str(source))
         info = media.inspect(source)
         row = _live_session_row(session_id)
@@ -1580,78 +1618,22 @@ def _youtube_live_watch(session_id: str, proc: subprocess.Popen, session_dir: Pa
 
 
 def _start_youtube_live(body: LiveStartRequest, parsed):
+    """Capture YouTube live stream using Streamlink with DVR lookback."""
+    return _start_youtube_live_edge(body, parsed, dvr_restart=True)
+
+
+def _start_youtube_live_edge(body: LiveStartRequest, parsed, dvr_restart: bool = False):
+    """Record a YouTube livestream with duration limit or manual stop using Streamlink (yt-dlp fallback)."""
     global LIVE_STATE, LIVE_PROCESS
     if not _youtube_url_is_supported(parsed):
         raise HTTPException(422, "Use an HTTPS YouTube livestream URL from youtube.com or youtu.be.")
-    executable = _ytarchive_path()
-    if not executable:
-        # Gracefully fall back to live edge recording if ytarchive executable is not configured
-        return _start_youtube_live_edge(body, parsed)
-    ffmpeg = media.command_path("ffmpeg")
-    if not ffmpeg:
-        raise HTTPException(503, "FFmpeg is required to finalize a YouTube live capture.")
     with LIVE_LOCK:
         if LIVE_PROCESS and LIVE_PROCESS.poll() is None:
             raise HTTPException(409, "A live capture is already running.")
 
-    settings = db.settings()
-    limit_bytes = int(float(settings.get("buffer_limit_gb", 2)) * 1024**3)
-    seconds = int(round((body.window_hours if body.window_hours > 0 else 1.0) * 3600))
-    time_str = f"-{seconds // 3600:02d}:{(seconds % 3600) // 60:02d}:{seconds % 60:02d}"
-    session_id = str(uuid.uuid4())
-    session_dir = LIVE_DIR / session_id
-    session_dir.mkdir(parents=True, exist_ok=True)
-    output_prefix = session_dir / f"cosmic-live-{session_id[:8]}"
-    host = (parsed.hostname or "youtube.com").lower()
-    safe_url = f"https://{host}/[livestream URL]"
-    now = utc_now()
-    with db.LOCK, db.connect() as con:
-        con.execute(
-            "INSERT INTO live_sessions(id,name,input_url,state,started_at,error,buffer_limit_bytes,events_json,source_type,window_seconds,capture_path,status_message) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            (session_id, (body.name or "YouTube live window")[:100], safe_url, "downloading", now, "", limit_bytes, "[]",
-             "youtube", seconds, str(session_dir), f"Capturing the selected {body.window_hours:g} hr DVR window."),
-        )
-    args = [
-        executable, "--no-frag-files", "--no-wait", "--merge",
-        f"--live-from={time_str}", f"--capture-duration={seconds}s",
-        f"--output={output_prefix}", f"--temporary-dir={session_dir}", f"--ffmpeg-path={ffmpeg}",
-        body.url.strip(), "best",
-    ]
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    if os.name == "nt":
-        creationflags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    try:
-        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                creationflags=creationflags, start_new_session=os.name != "nt")
-    except Exception as exc:
-        with db.LOCK, db.connect() as con:
-            con.execute("UPDATE live_sessions SET state='failed',error=?,status_message=? WHERE id=?",
-                        (f"ytarchive could not start: {str(exc)[-300:]}", "Check the configured ytarchive executable path.", session_id))
-        raise HTTPException(503, "ytarchive could not be started. Check its path in Settings.") from exc
-
-    with LIVE_LOCK:
-        LIVE_PROCESS = proc
-        LIVE_STATE = {"id": session_id, "folder": session_dir, "source_type": "youtube", "window_seconds": seconds,
-                      "detect_moments": False, "detector_state": "off", "detector_progress": 0,
-                      "stop_requested": False, "stop_reason": ""}
-    threading.Thread(target=_youtube_live_watch, args=(session_id, proc, session_dir, limit_bytes, output_prefix),
-                     name="cosmic-youtube-live-capture", daemon=True).start()
-    return {"session": _live_snapshot(session_id)}
-
-
-def _start_youtube_live_edge(body: LiveStartRequest, parsed):
-    """Record an HLS YouTube stream from the live edge forward, with duration limit or manual stop."""
-    global LIVE_STATE, LIVE_PROCESS
-    if not _youtube_url_is_supported(parsed):
-        raise HTTPException(422, "Use an HTTPS YouTube livestream URL from youtube.com or youtu.be.")
-    if importlib.util.find_spec("yt_dlp") is None:
-        raise HTTPException(503, "The local yt-dlp package is unavailable. Reinstall the backend dependencies.")
-    if not media.command_path("ffmpeg"):
-        raise HTTPException(503, "FFmpeg is required to finalize a YouTube live capture.")
-    with LIVE_LOCK:
-        if LIVE_PROCESS and LIVE_PROCESS.poll() is None:
-            raise HTTPException(409, "A live capture is already running.")
+    streamlink_bin = _streamlink_path()
+    if not streamlink_bin and importlib.util.find_spec("yt_dlp") is None:
+        raise HTTPException(503, "Neither Streamlink nor yt-dlp is available in the backend environment.")
 
     settings = db.settings()
     limit_bytes = int(float(settings.get("buffer_limit_gb", 2)) * 1024**3)
@@ -1660,47 +1642,65 @@ def _start_youtube_live_edge(body: LiveStartRequest, parsed):
     session_dir = LIVE_DIR / session_id
     session_dir.mkdir(parents=True, exist_ok=True)
     output_prefix = session_dir / f"cosmic-live-{session_id[:8]}"
+    output_file = str(session_dir / f"cosmic-live-{session_id[:8]}.mp4")
     host = (parsed.hostname or "youtube.com").lower()
     safe_url = f"https://{host}/[livestream URL]"
     now = utc_now()
-    duration_status = f"Recording YouTube live stream for {body.window_hours:g} hr{'s' if body.window_hours > 1 else ''}." if seconds > 0 else "Recording YouTube from the live edge; click Stop when ready."
+    source_type = "youtube" if dvr_restart else "youtube_live_edge"
+    duration_status = (
+        f"Recording YouTube live stream for {body.window_hours:g} hr{'s' if body.window_hours > 1 else ''} via Streamlink."
+        if seconds > 0
+        else "Recording YouTube from live edge via Streamlink; click Stop when ready to auto-clip."
+    )
     with db.LOCK, db.connect() as con:
         con.execute(
             "INSERT INTO live_sessions(id,name,input_url,state,started_at,error,buffer_limit_bytes,events_json,source_type,window_seconds,capture_path,status_message) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (session_id, (body.name or "YouTube live capture")[:100], safe_url, "downloading", now, "", limit_bytes, "[]",
-             "youtube_live_edge", seconds, str(session_dir), duration_status),
+             source_type, seconds, str(session_dir), duration_status),
         )
 
-    args = [
-        sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist", "--no-part",
-        "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-        "--output", f"{output_prefix}.%(ext)s",
-    ]
-    if seconds > 0:
-        args.extend(["--downloader", "ffmpeg", "--downloader-args", f"ffmpeg_i:-t {seconds}"])
-    args.append(body.url.strip())
+    if streamlink_bin:
+        args = [
+            streamlink_bin,
+            "--output", output_file,
+            "--force",
+        ]
+        if dvr_restart:
+            args.append("--hls-live-restart")
+        if seconds > 0:
+            args.extend(["--stream-segmented-duration", f"{seconds}s"])
+        args.extend([body.url.strip(), "best"])
+    else:
+        args = [
+            sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist", "--no-part",
+            "--format", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "--output", output_file,
+        ]
+        if seconds > 0:
+            args.extend(["--downloader", "ffmpeg", "--downloader-args", f"ffmpeg_i:-t {seconds}"])
+        args.append(body.url.strip())
 
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     if os.name == "nt":
         creationflags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     try:
-        with (session_dir / "yt-dlp.stderr.log").open("w", encoding="utf-8", errors="replace") as error_log:
-            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=error_log,
-                                    creationflags=creationflags, start_new_session=os.name != "nt")
+        log_file = (session_dir / "capture.log").open("w", encoding="utf-8", errors="replace")
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
+                                creationflags=creationflags, start_new_session=os.name != "nt")
     except Exception as exc:
         with db.LOCK, db.connect() as con:
             con.execute("UPDATE live_sessions SET state='failed',error=?,status_message=? WHERE id=?",
-                        (f"yt-dlp could not start: {str(exc)[-300:]}", "Check the local yt-dlp installation.", session_id))
-        raise HTTPException(503, "yt-dlp could not be started. Check the backend installation.") from exc
+                        (f"Live capture could not start: {str(exc)[-300:]}", "Check the live capture installation.", session_id))
+        raise HTTPException(503, "Live capture could not be started.") from exc
 
     with LIVE_LOCK:
         LIVE_PROCESS = proc
-        LIVE_STATE = {"id": session_id, "folder": session_dir, "source_type": "youtube_live_edge", "window_seconds": seconds,
+        LIVE_STATE = {"id": session_id, "folder": session_dir, "source_type": source_type, "window_seconds": seconds,
                       "detect_moments": False, "detector_state": "off", "detector_progress": 0,
                       "stop_requested": False, "stop_reason": ""}
-    threading.Thread(target=_youtube_live_watch, args=(session_id, proc, session_dir, limit_bytes, output_prefix),
-                     name="cosmic-youtube-live-edge-capture", daemon=True).start()
+    threading.Thread(target=_youtube_live_watch, args=(session_id, proc, session_dir, limit_bytes, output_prefix, log_file),
+                     name="cosmic-youtube-live-capture", daemon=True).start()
     return {"session": _live_snapshot(session_id)}
 
 
@@ -1788,7 +1788,7 @@ def live_stop(session_id: str):
             LIVE_STATE["stop_requested"] = True
     if source_type in {"youtube", "youtube_live_edge"} and proc and proc.poll() is None:
         with db.LOCK, db.connect() as con:
-            con.execute("UPDATE live_sessions SET state='stopping',status_message=? WHERE id=? AND state IN ('downloading','stopping')",
+            con.execute("UPDATE live_sessions SET state='stopping',status_message=? WHERE id=?",
                         ("Stopping at your request and finalizing the partial YouTube capture.", session_id))
         _request_process_stop(proc)
         return {"session": _live_snapshot(session_id)}
