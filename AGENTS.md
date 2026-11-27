@@ -36,3 +36,11 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 - On successful YouTube capture, preserve the finalized media as a project source and start the existing local analysis workflow. Show the selected window and actual capture/storage status from the backend.
 - The editor now presents visible zoom stepping, zoom scale, explicit horizontal/vertical crop focus, reset, and center/speaker-upper/screen-lower focus presets. These presets move one crop area; they do not create a camera/game split layout or automatic subject tracking.
 - Keep `COSMIC_CUTZ_CONTEXT.md` synchronized with implementation details, experimental status, validation evidence, known gaps, and next steps after each implementation turn.
+
+## Dual-agent (Codex <-> Antigravity) collaboration rules
+
+- Both Codex and Antigravity must use `COSMIC_CUTZ_CONTEXT.md` as the sole canonical living context file.
+- Do not generate separate agent-specific handoff files (`ANTIGRAVITY_HANDOFF.md`, `CODEX_NOTES.md`). Maintain all state, architecture, and registers in `COSMIC_CUTZ_CONTEXT.md`.
+- Every turn modifying application code must append a dated entry to the Change Register in `COSMIC_CUTZ_CONTEXT.md` detailing: (1) Files touched, (2) Defect/feature solved, and (3) Verification proof (tests, builds, captured screenshots).
+- When planning, scoping features, or reviewing design catalogs, do not modify application code until the user explicitly selects and approves the specific milestone.
+- Maintain high token efficiency: keep context factual, structured, and free of speculative or promotional prose.

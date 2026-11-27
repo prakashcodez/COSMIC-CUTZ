@@ -6,3 +6,4 @@ soundfile==0.14.0
 sherpa-onnx==2.0.1
 yt-dlp==2026.10.21
 streamlink==8.6.3
+psutil>=7.0.0

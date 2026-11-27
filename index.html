@@ -6,6 +6,17 @@
     <meta name="theme-color" content="#0b0b0c" />
     <meta name="description" content="Cosmic Cutz — an interactive desktop prototype for finding, refining, and exporting clean video clips." />
     <title>Cosmic Cutz — AI Video Clipping Studio</title>
+    <script>
+      (function() {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          var urlTheme = params.get("theme");
+          var saved = localStorage.getItem("cosmic_theme");
+          var theme = (urlTheme === "light" || urlTheme === "dark") ? urlTheme : (saved || "dark");
+          document.documentElement.setAttribute("data-theme", theme);
+        } catch(e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

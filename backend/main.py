@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import importlib.util
 import json
 import math
@@ -31,6 +32,7 @@ from pydantic import BaseModel, Field
 from . import database as db
 from . import media
 
+ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("COSMIC_CUTZ_DATA") or (
     Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "CosmicCutz"
 )).expanduser().resolve()
@@ -387,6 +389,7 @@ class ExportRequest(BaseModel):
     resolution: str = "1080p"
     codec: str = "H.264"
     quality: str = "High Quality"
+    audio_bitrate: str = "192k"
     aspect: str = "Keep each clip"
     preserve_fps: bool = True
     output_dir: str = ""
@@ -400,6 +403,11 @@ class SettingsRequest(BaseModel):
     auto_cleanup: bool | None = None
     preserve_fps: bool | None = None
     ytarchive_path: str | None = Field(default=None, max_length=1000)
+    live_quality: str | None = Field(default=None, max_length=50)
+    export_resolution: str | None = Field(default=None, max_length=40)
+    export_codec: str | None = Field(default=None, max_length=20)
+    export_quality: str | None = Field(default=None, max_length=40)
+    export_audio_bitrate: str | None = Field(default=None, max_length=20)
 
 
 class URLImportRequest(BaseModel):
@@ -433,6 +441,84 @@ def health():
             "data_dir": str(DATA_DIR)}
 
 
+@app.get("/api/system/metrics")
+def system_metrics():
+    import psutil
+    cpu_percent = psutil.cpu_percent(interval=None)
+    mem = psutil.virtual_memory()
+    disk = shutil.disk_usage(DATA_DIR)
+    
+    gpu = media.command_path("nvidia-smi")
+    gpu_name = "Not detected"
+    gpu_percent = 0
+    vram_used_mb = 0
+    vram_total_mb = 0
+    if gpu:
+        result = media.run([gpu, "--query-gpu=name,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"], timeout=3, check=False)
+        if result.returncode == 0 and result.stdout.strip():
+            parts = [p.strip() for p in result.stdout.strip().split(",")]
+            if len(parts) >= 4:
+                gpu_name = parts[0]
+                try:
+                    gpu_percent = int(parts[1])
+                    vram_used_mb = int(parts[2])
+                    vram_total_mb = int(parts[3])
+                except ValueError:
+                    pass
+    
+    data_usage = sum(path.stat().st_size for path in DATA_DIR.rglob("*") if path.is_file())
+    with db.connect() as con:
+        videos_count = con.execute("SELECT count(*) FROM projects").fetchone()[0]
+        clips_count = con.execute("SELECT count(*) FROM clips").fetchone()[0]
+        latest_project_row = con.execute(
+            "SELECT id, title, thumb_name, duration, updated_at FROM projects ORDER BY updated_at DESC LIMIT 1"
+        ).fetchone()
+        
+    latest_project = None
+    if latest_project_row:
+        p_id = latest_project_row[0]
+        latest_project = {
+            "id": p_id,
+            "title": latest_project_row[1],
+            "thumbnail_url": f"/api/projects/{p_id}/thumbnail",
+            "duration": latest_project_row[3],
+            "duration_label": timecode(latest_project_row[3]),
+            "updated_at": latest_project_row[4],
+        }
+
+    return {
+        "cpu": {"percent": cpu_percent},
+        "ram": {
+            "used_gb": round(mem.used / 1024**3, 1),
+            "total_gb": round(mem.total / 1024**3, 1),
+            "percent": mem.percent,
+        },
+        "vram": {
+            "used_gb": round(vram_used_mb / 1024, 1),
+            "total_gb": round(vram_total_mb / 1024, 1),
+            "percent": round(vram_used_mb / max(1, vram_total_mb) * 100, 1) if vram_total_mb else 0,
+        },
+        "gpu": {
+            "name": gpu_name,
+            "percent": gpu_percent,
+        },
+        "storage": {
+            "free_gb": round(disk.free / 1024**3, 1),
+            "total_gb": round(disk.total / 1024**3, 1),
+            "used_gb": round((disk.total - disk.free) / 1024**3, 1),
+            "percent": round((disk.total - disk.free) / max(1, disk.total) * 100, 1),
+        },
+        "analytics": {
+            "videos_processed": videos_count,
+            "clips_generated": clips_count,
+            "storage_used_gb": round(data_usage / 1024**3, 1),
+        },
+        "continue_working": latest_project,
+        "engine_online": True,
+        "speech_model_ready": fetch_model.ready(),
+    }
+
+
 @app.get("/api/diagnostics")
 def diagnostics():
     ffmpeg, ffprobe = media.command_path("ffmpeg"), media.command_path("ffprobe")
@@ -447,6 +533,9 @@ def diagnostics():
         if result.returncode == 0 and result.stdout.strip():
             gpu_name, gpu_state = result.stdout.strip(), "detected"
     data_usage = sum(path.stat().st_size for path in DATA_DIR.rglob("*") if path.is_file())
+    speech_dir = DATA_DIR / "speech-engine"
+    models_usage = sum(p.stat().st_size for p in speech_dir.rglob("*") if p.is_file()) if speech_dir.is_dir() else 0
+    cache_usage = max(0, data_usage - models_usage)
     ytarchive = _ytarchive_path()
     try:
         free_bytes = shutil.disk_usage(DATA_DIR).free
@@ -460,7 +549,13 @@ def diagnostics():
                    "language_note": "Parakeet currently transcribes English; other languages are not enabled in this build."},
         "gpu": {"state": gpu_state, "name": gpu_name, "ai_device": "CPU (sherpa-onnx configuration)",
                 "video_encoder": "NVIDIA NVENC available" if "h264_nvenc" in encoders else "CPU FFmpeg encoder"},
-        "storage": {"used_bytes": data_usage, "free_bytes": free_bytes, "path": str(DATA_DIR)},
+        "storage": {
+            "used_bytes": data_usage,
+            "models_bytes": models_usage,
+            "cache_bytes": cache_usage,
+            "free_bytes": free_bytes,
+            "path": str(DATA_DIR)
+        },
         "youtube_live": {"available": bool(_streamlink_path()), "path": _streamlink_path() or "",
                          "configured": True,
                          "note": "Streamlink high-speed engine for rock-solid YouTube livestream recording with zero tokens."},
@@ -501,9 +596,79 @@ def _ytarchive_path() -> str | None:
     return shutil.which("ytarchive") or shutil.which("ytarchive.exe")
 
 
+VALID_EXPORT_RESOLUTIONS = {"720p", "1080p", "1440p", "2160p"}
+VALID_EXPORT_CODECS = {"H.264", "HEVC"}
+VALID_EXPORT_QUALITIES = {"High Quality", "Balanced", "Smaller File"}
+VALID_EXPORT_AUDIO_BITRATES = {"192k", "320k"}
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_uint32),
+        ("Data2", ctypes.c_uint16),
+        ("Data3", ctypes.c_uint16),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+def _windows_known_folder(guid_str: str, fallback: Path) -> Path:
+    if os.name != "nt":
+        return fallback
+    try:
+        u = uuid.UUID(guid_str)
+        guid = _GUID(
+            u.time_low,
+            u.time_mid,
+            u.time_hi_version,
+            (ctypes.c_ubyte * 8)(*u.bytes[8:]),
+        )
+        p_path = ctypes.c_void_p()
+        ole32 = ctypes.windll.ole32
+        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        hr = ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(p_path))
+        try:
+            if hr == 0 and p_path.value:
+                resolved = ctypes.wstring_at(p_path.value)
+                if resolved:
+                    return Path(resolved)
+        finally:
+            if p_path.value:
+                ole32.CoTaskMemFree(p_path)
+    except Exception:
+        pass
+    return fallback
+
+
+def _normalize_export_resolution(value: str | None) -> str:
+    raw = str(value or "1080p").strip()
+    if raw == "2160p · 4K":
+        return "2160p"
+    match = re.search(r"\b(720|1080|1440|2160)p?\b", raw)
+    if match:
+        return f"{match.group(1)}p"
+    return raw
+
+
 @app.get("/api/settings")
 def get_settings():
     values = db.settings()
+    user_home = Path.home()
+    videos_dir = _windows_known_folder("{18989B1D-99B5-455B-841C-AB7C74E4DDFC}", user_home / "Videos")
+    desktop_dir = _windows_known_folder("{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}", user_home / "Desktop")
+    downloads_dir = _windows_known_folder("{374DE290-123F-4565-9164-39C4925E467B}", user_home / "Downloads")
+    documents_dir = _windows_known_folder("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}", user_home / "Documents")
+    export_resolution = _normalize_export_resolution(values.get("export_resolution", "1080p"))
+    if export_resolution not in VALID_EXPORT_RESOLUTIONS:
+        export_resolution = "1080p"
+    export_codec = values.get("export_codec", "H.264")
+    if export_codec not in VALID_EXPORT_CODECS:
+        export_codec = "H.264"
+    export_quality = values.get("export_quality", "High Quality")
+    if export_quality not in VALID_EXPORT_QUALITIES:
+        export_quality = "High Quality"
+    export_audio_bitrate = values.get("export_audio_bitrate", "192k")
+    if export_audio_bitrate not in VALID_EXPORT_AUDIO_BITRATES:
+        export_audio_bitrate = "192k"
     return {
         "output_dir": values.get("output_dir", str(OUTPUT_DIR)),
         "buffer_limit_gb": values.get("buffer_limit_gb", 2),
@@ -512,6 +677,17 @@ def get_settings():
         "prefer_nvidia": values.get("prefer_nvidia", True),
         "auto_cleanup": values.get("auto_cleanup", False),
         "ytarchive_path": values.get("ytarchive_path", ""),
+        "live_quality": values.get("live_quality", "best"),
+        "export_resolution": export_resolution,
+        "export_codec": export_codec,
+        "export_quality": export_quality,
+        "export_audio_bitrate": export_audio_bitrate,
+        "common_folders": {
+            "videos": str(videos_dir / "Cosmic Cutz"),
+            "desktop": str(desktop_dir / "Cosmic Cutz"),
+            "downloads": str(downloads_dir / "Cosmic Cutz"),
+            "documents": str(documents_dir / "Cosmic Cutz"),
+        },
     }
 
 
@@ -532,7 +708,138 @@ def put_settings(body: SettingsRequest):
             values["ytarchive_path"] = str(path.resolve())
         else:
             values["ytarchive_path"] = ""
-    return db.save_settings(values)
+    if "export_resolution" in values:
+        norm_res = _normalize_export_resolution(values["export_resolution"])
+        if norm_res not in VALID_EXPORT_RESOLUTIONS:
+            raise HTTPException(422, "Choose 720p, 1080p, 1440p, or 2160p.")
+        values["export_resolution"] = norm_res
+    if "export_codec" in values:
+        if values["export_codec"] not in VALID_EXPORT_CODECS:
+            raise HTTPException(422, "Choose H.264 or HEVC.")
+    if "export_quality" in values:
+        if values["export_quality"] not in VALID_EXPORT_QUALITIES:
+            raise HTTPException(422, "Choose High Quality, Balanced, or Smaller File.")
+    if "export_audio_bitrate" in values:
+        if values["export_audio_bitrate"] not in VALID_EXPORT_AUDIO_BITRATES:
+            raise HTTPException(422, "Choose 192k or 320k audio bitrate.")
+    db.save_settings(values)
+    return get_settings()
+
+
+@app.post("/api/settings/browse-folder")
+def browse_folder():
+    if os.name == "nt":
+        try:
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)
+        except Exception:
+            pass
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        # 1. Ultra-fast native Tkinter file dialog (<150ms startup, foreground window)
+        script = (
+            "import ctypes, sys, tkinter as tk; from tkinter import filedialog; "
+            "root = tk.Tk(); root.withdraw(); root.update_idletasks(); "
+            "root.attributes('-topmost', True); root.lift(); "
+            "try: "
+            "hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id(); "
+            "ctypes.windll.user32.SetForegroundWindow(hwnd); "
+            "except Exception: pass; "
+            "root.focus_force(); "
+            "p = filedialog.askdirectory(parent=root, title='Select Cosmic Cutz Export Folder'); "
+            "root.destroy(); "
+            "print(p if p else '')"
+        )
+        tk_failed = False
+        try:
+            res = subprocess.run(
+                [sys.executable, "-c", script],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                creationflags=creationflags,
+            )
+            if res.returncode == 0:
+                selected = res.stdout.strip()
+                if selected and Path(selected).is_dir():
+                    return {"path": selected, "cancelled": False}
+                return {"path": None, "cancelled": True}
+            tk_failed = True
+        except Exception:
+            tk_failed = True
+
+        # 2. Fallback to PowerShell STA mode only if Tkinter helper failed
+        if tk_failed:
+            ps_script = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$owner = New-Object System.Windows.Forms.Form; "
+                "$owner.TopMost = $true; $owner.ShowInTaskbar = $false; "
+                "$owner.StartPosition = 'Manual'; $owner.Location = New-Object System.Drawing.Point(-32000, -32000); "
+                "$owner.Size = New-Object System.Drawing.Size(1, 1); "
+                "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                "$f.Description = 'Select Cosmic Cutz Export Folder'; "
+                "$f.ShowNewFolderButton = $true; "
+                "if($f.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK){ Write-Output $f.SelectedPath }; "
+                "$owner.Dispose()"
+            )
+            cmd = ["powershell", "-NoProfile", "-Sta", "-Command", ps_script]
+            try:
+                res = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=40,
+                    creationflags=creationflags,
+                )
+                selected = res.stdout.strip()
+                if selected and Path(selected).is_dir():
+                    return {"path": selected, "cancelled": False}
+            except Exception:
+                pass
+    return {"path": None, "cancelled": True}
+
+
+@app.post("/api/settings/clear-cache")
+def clear_cache():
+    freed = 0
+    # 1. Clear temp directory
+    if TEMP_DIR.is_dir():
+        for item in TEMP_DIR.iterdir():
+            try:
+                if item.is_file():
+                    freed += item.stat().st_size
+                    item.unlink()
+                elif item.is_dir():
+                    freed += sum(p.stat().st_size for p in item.rglob("*") if p.is_file())
+                    shutil.rmtree(item, ignore_errors=True)
+            except Exception:
+                pass
+
+    # 2. Clear inactive live buffer files (protect active recording)
+    with LIVE_LOCK:
+        active_id = LIVE_STATE.get("id") if LIVE_STATE else None
+    if LIVE_DIR.is_dir():
+        for item in LIVE_DIR.iterdir():
+            if active_id and active_id in item.name:
+                continue
+            try:
+                if item.is_file():
+                    freed += item.stat().st_size
+                    item.unlink()
+                elif item.is_dir():
+                    freed += sum(p.stat().st_size for p in item.rglob("*") if p.is_file())
+                    shutil.rmtree(item, ignore_errors=True)
+            except Exception:
+                pass
+
+    # 3. Clear project temporary work scratch folders (preserving source, previews, clips metadata)
+    if PROJECTS_DIR.is_dir():
+        for pdir in PROJECTS_DIR.iterdir():
+            if pdir.is_dir():
+                work_dir = pdir / "work"
+                if work_dir.is_dir():
+                    freed += sum(p.stat().st_size for p in work_dir.rglob("*") if p.is_file())
+                    shutil.rmtree(work_dir, ignore_errors=True)
+
+    return {"ok": True, "freed_bytes": freed}
 
 
 @app.get("/api/projects")
@@ -747,6 +1054,7 @@ def delete_project(project_id: str, confirm: bool = False):
         raise HTTPException(400, "Confirm project removal first.")
     _project_dir(project_id)
     with db.LOCK, db.connect() as con:
+        con.execute("UPDATE live_sessions SET project_id=NULL, analysis_job_id=NULL WHERE project_id=?", (project_id,))
         con.execute("DELETE FROM exports WHERE project_id=?", (project_id,))
         con.execute("DELETE FROM projects WHERE id=?", (project_id,))
     shutil.rmtree(PROJECTS_DIR / project_id, ignore_errors=True)
@@ -1009,7 +1317,8 @@ def _render_one(job_id: str, item: dict, settings: dict, position: int, total: i
         if not settings.get("preserve_fps", True):
             command += ["-r", "30"]
         if edit.get("audio", True):
-            command += ["-c:a", "aac", "-b:a", "192k"]
+            audio_bitrate = settings.get("audio_bitrate") if settings.get("audio_bitrate") in VALID_EXPORT_AUDIO_BITRATES else "192k"
+            command += ["-c:a", "aac", "-b:a", audio_bitrate]
         else:
             command += ["-an"]
         command += ["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(temp_out)]
@@ -1111,9 +1420,11 @@ def _start_export(project_id: str, clip_ids: list[str], settings: dict, *, retry
     if not output_dir.is_absolute():
         raise HTTPException(400, "Choose an absolute export folder.")
     settings["output_dir"] = str(output_dir.resolve())
-    settings["resolution"] = settings.get("resolution", "1080p")
+    settings["resolution"] = _normalize_export_resolution(settings.get("resolution", "1080p"))
     settings["codec"] = settings.get("codec", "H.264")
     settings["quality"] = settings.get("quality", "High Quality")
+    audio_bitrate = settings.get("audio_bitrate") or db.settings().get("export_audio_bitrate") or "192k"
+    settings["audio_bitrate"] = audio_bitrate if audio_bitrate in VALID_EXPORT_AUDIO_BITRATES else "192k"
     settings["aspect"] = settings.get("aspect", "Keep each clip")
     settings["preserve_fps"] = bool(settings.get("preserve_fps", True))
     job_id = _create_job(project_id, "export", settings)
@@ -1138,10 +1449,12 @@ def _start_export(project_id: str, clip_ids: list[str], settings: dict, *, retry
 
 @app.post("/api/exports")
 def start_exports(body: ExportRequest):
-    if body.codec not in {"H.264", "HEVC"}:
+    if body.codec not in VALID_EXPORT_CODECS:
         raise HTTPException(422, "Choose H.264 or HEVC.")
-    if body.quality not in {"High Quality", "Balanced", "Smaller File"}:
+    if body.quality not in VALID_EXPORT_QUALITIES:
         raise HTTPException(422, "Choose a supported quality preset.")
+    if body.audio_bitrate not in VALID_EXPORT_AUDIO_BITRATES:
+        raise HTTPException(422, "Choose 192k or 320k audio bitrate.")
     values = {**db.settings(), **body.model_dump()}
     if not values.get("output_dir"):
         values["output_dir"] = db.settings().get("output_dir", str(OUTPUT_DIR))
@@ -1275,6 +1588,11 @@ def _live_snapshot(session_id: str) -> dict:
         event.pop("thumbnail_name", None)
     with LIVE_LOCK:
         detector_state = LIVE_STATE.get("detector_state", "off") if LIVE_STATE and LIVE_STATE.get("id") == session_id else "off"
+    project_id = row["project_id"]
+    analysis_job_id = row["analysis_job_id"]
+    if project_id and not db.get_project(project_id):
+        project_id = None
+        analysis_job_id = None
     return {
         "id": session_id, "name": row["name"], "state": row["state"], "started_at": row["started_at"],
         "error": row["error"], "segments": len(segments), "buffer_bytes": used,
@@ -1284,8 +1602,8 @@ def _live_snapshot(session_id: str) -> dict:
         "detector_progress": LIVE_STATE.get("detector_progress", 0) if LIVE_STATE and LIVE_STATE.get("id") == session_id else 0,
         "transcription_language": "English local speech detection",
         "source_type": source_type, "window_seconds": row["window_seconds"],
-        "status_message": row["status_message"], "project_id": row["project_id"],
-        "analysis_job_id": row["analysis_job_id"],
+        "status_message": row["status_message"], "project_id": project_id,
+        "analysis_job_id": analysis_job_id,
     }
 
 

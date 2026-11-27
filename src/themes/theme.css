@@ -1,0 +1,75 @@
+/* Cosmic Cutz 2.0 Theme Tokens */
+
+:root {
+  color-scheme: dark;
+  --app-bg: #0b0b0c;
+  --app-bg-secondary: #101013;
+  --app-titlebar-bg: rgba(12, 12, 14, 0.96);
+  --app-surface: #141416;
+  --app-surface-raised: #1b1b20;
+  --app-surface-hover: #222229;
+  --app-card: #161619;
+  --app-card-border: #26262b;
+  --app-border: #26262b;
+  --app-border-subtle: #1e1e23;
+  --app-text: #e5e7eb;
+  --app-text-secondary: #a1a1aa;
+  --app-text-muted: #71717a;
+  
+  --brand-red: #ef4444;
+  --brand-red-bright: #ff4747;
+  --brand-red-glow: rgba(239, 68, 68, 0.35);
+  
+  --accent-red: #ef4444;
+  --accent-blue: #0284c7;
+  --accent-purple: #8b5cf6;
+  --accent-green: #10b981;
+  --accent-amber: #f59e0b;
+  
+  --status-online: #10b981;
+  --status-online-glow: rgba(16, 185, 129, 0.35);
+  --status-warning: #f59e0b;
+  --status-offline: #6b7280;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-glow: 0 0 20px rgba(239, 68, 68, 0.2);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --app-bg: #f4f5f8;
+  --app-bg-secondary: #ffffff;
+  --app-titlebar-bg: #ffffff;
+  --app-surface: #ffffff;
+  --app-surface-raised: #f8f9fc;
+  --app-surface-hover: #f1f4f9;
+  --app-card: #ffffff;
+  --app-card-border: #e2e8f0;
+  --app-border: #e2e8f0;
+  --app-border-subtle: #edf2f7;
+  --app-text: #0f172a;
+  --app-text-secondary: #334155;
+  --app-text-muted: #64748b;
+  
+  --brand-red: #ef4444;
+  --brand-red-bright: #dc2626;
+  --brand-red-glow: rgba(239, 68, 68, 0.25);
+  
+  --accent-red: #ef4444;
+  --accent-blue: #0284c7;
+  --accent-purple: #8b5cf6;
+  --accent-green: #10b981;
+  --accent-amber: #d97706;
+  
+  --status-online: #10b981;
+  --status-online-glow: rgba(16, 185, 129, 0.25);
+  --status-warning: #d97706;
+  --status-offline: #9ca3af;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.12);
+  --shadow-glow: 0 0 16px rgba(239, 68, 68, 0.15);
+}

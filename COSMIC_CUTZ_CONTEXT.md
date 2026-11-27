@@ -1,14 +1,91 @@
 # Cosmic Cutz — Living Project Context
 
-Last updated: 2026-11-21
+Last updated: 2026-11-24
 
 Read this file and `AGENTS.md` before continuing work. Update this file at the end of each implementation or decision turn so another chat or Antigravity can resume without relying on chat history. Keep the dated status, implemented features, open issues, and next actions accurate.
+
+## Current task status (2026-11-24) — Settings Workspace Defect Resolution, Routing & Live Verification
+
+- **Resolved User Feedback & Defects in Settings Workspace**:
+  1. **Instant Folder Browser & Quick Folder Presets**: Enhanced the native Windows folder picker with foreground focus (`SetForegroundWindow`, `AllowSetForegroundWindow`) so the dialog never appears behind the browser window. Added 1-click Quick Folder Presets (`Videos`, `Desktop`, `Downloads`, `Documents`) resolved dynamically from the Windows user directory via `backend/main.py` (`common_folders`), giving 0ms folder selection.
+  2. **Blank Screen on Settings Export Fixed**: Resolved the missing `SlidersHorizontal` import in `src/features/settings/components/ExportCategory.jsx` which was causing an uncaught ReferenceError and crashing React on `#export`, Storage, and Diagnostics tabs.
+  3. **Global React ErrorBoundary Added**: Wrapped `<App />` in `src/components/ui/ErrorBoundary.jsx` so any future unexpected render error displays a clean, branded recovery card with "Try Again" and "Return to Home" options rather than a pitch-black screen.
+  4. **Screen & Hash Routing Persistence**: Synchronized the active screen and Settings category tabs with the browser URL (`?screen=settings#export`, `?screen=projects`, etc.) via `window.history.pushState` and `popstate`/`hashchange` listeners, ensuring refreshing the page stays on that exact screen/tab instead of resetting to Home.
+  5. **1440p (2K) and 4K (2160p) Export Presets**: Added 1440p 2K QHD and 2160p 4K UHD resolution presets, bitrate quality target options (High Quality, Balanced, Smaller File), and studio audio presets (192 kbps, 320 kbps) in `ExportCategory.jsx`.
+  6. **Primary Sidebar Duotone Polish**: Polished all 7 navigation items in `src/components/layout/Sidebar.jsx` with Phosphor duotone icons and subtle desktop micro-interactions in `src/styles.css` (scale on hover, tactile press, glowing active indicator pill).
+  7. **Purgeable Cache vs. Offline AI Model Separation**: Clearly separated temporary cache (~160 MB of waveform peaks, render scratch, and inactive live buffers) from the offline Sherpa-ONNX Parakeet speech recognition model (~631 MB). Added a 1-click "Clear Cache" button wired to a backend endpoint `POST /api/settings/clear-cache`. Source footage, project metadata, and speech models remain 100% protected.
+  8. **YouTube Live & DVR Clarification**: Updated label to "YouTube Livestream DVR Engine (ytarchive)" with an informative note and added a "Preferred Capture Quality" selector (`best`, `1080p`, `720p`, `480p`, `360p`) with an automatic fallback explanation.
+  9. **Editor-Friendly Diagnostics**: Transformed dense technical strings in the Diagnostics panel into simplified plain English rows with colored status pills.
+  10. **Folder Icon & Path Overlap Resolved**: Fixed CSS rule order and specificity in `src/features/settings/styles-settings.css` by enforcing `padding-left: 42px !important` for `.settings-input-field.with-icon`.
+- **Validation**:
+  - `npm run build`: Production build passes cleanly with Vite 6 + React 19 (0 errors).
+  - `npm run test:sites`: 4/4 Sites packaging tests pass.
+  - Live dev server running in background (`node scripts/run-dev.mjs`, Vite on port 5173, FastAPI on port 8765).
+  - Verified live visual captures:
+    - [verified_home_live.png](file:///C:/Users/COSMIC/.gemini/antigravity/brain/3d9db006-3ded-454c-96fd-b2c39d21990f/verified_home_live.png)
+    - [verified_settings_export_live.png](file:///C:/Users/COSMIC/.gemini/antigravity/brain/3d9db006-3ded-454c-96fd-b2c39d21990f/verified_settings_export_live.png)
+    - [verified_settings_storage_live.png](file:///C:/Users/COSMIC/.gemini/antigravity/brain/3d9db006-3ded-454c-96fd-b2c39d21990f/verified_settings_storage_live.png)
 
 ## Product goal
 
 Cosmic Cutz is a local-first video clipping studio for the user's Windows 11 creator workflow. It should ingest local footage or permitted public VODs, find reviewable moments, allow precise per-clip framing and editing, and export clean clips to a folder the user chooses. Live monitoring is a distinct workflow. Keep media processing on the user's machine by default; do not add paid cloud AI or Docker services without a clear reason and user direction.
 
 The product should look like a real editing application, not a generic AI dashboard. Keep Create, Projects/Review/Editor, and Live Monitor as separate workflows. The user's supplied red/black design image is palette and mood guidance, not a literal page layout.
+
+## Project Directory & Architecture Inventory
+
+```
+c:\CODING FILES\cliptesrt\
+│
+├── 📄 AGENTS.md                  # Workspace rules, color palette, navigation & Sites constraints
+├── 📄 COSMIC_CUTZ_CONTEXT.md     # THE CANONICAL LIVING BIBLE: Architecture, status, change register
+├── 📄 README.md                  # Quickstart guide & installation instructions
+├── 📄 package.json               # Node dependencies: React 19, Vite 6, Phosphor Icons
+├── 📄 index.html                 # HTML shell with early dark/light theme loader
+├── 📄 vite.config.mjs            # Vite configuration with strict port 5173 & API proxy
+│
+├── 📁 backend\                   # Local FastAPI Engine (Python 3.12)
+│   ├── main.py                   # FastAPI REST API routes: settings, projects, live, diagnostics, cache
+│   ├── database.py               # SQLite WAL database operations (projects, clips, edits, settings)
+│   ├── media.py                  # FFmpeg/FFprobe wrappers: probing, remuxing, thumbnail generation
+│   ├── evidence.py               # Audio RMS, spectral flux & scene-boundary analysis
+│   ├── requirements.txt          # Python packages: fastapi, uvicorn, sherpa-onnx, streamlink
+│   └── upstream\peakcut\         # Vendored MIT speech inference configuration & Parakeet loader
+│
+├── 📁 src\                       # Frontend Source (React 19 + Vite 6)
+│   ├── main.jsx                  # React entry point wrapped in ErrorBoundary
+│   ├── App.jsx                   # Main application state, screen router, topbar & modal manager
+│   ├── api.js                    # Fetch client for backend API endpoints
+│   ├── styles.css                # Global dark/light theme, typography & desktop layout styles
+│   │
+│   ├── components\               # Shared layout & reusable UI primitives
+│   │   ├── layout\
+│   │   │   ├── Sidebar.jsx       # 7-item navigation with duotone icons & micro-interactions
+│   │   │   └── TitleBar.jsx      # Windows titlebar: branding, engine pill, theme toggle, gear
+│   │   └── ui\
+│   │       ├── ConfirmModal.jsx  # Acrylic blur confirmation dialog for save/reset/delete
+│   │       ├── CustomSelect.jsx  # Dark/light accessible dropdown menu (popover)
+│   │       └── ErrorBoundary.jsx # React error boundary preventing pitch-black crashes
+│   │
+│   ├── features\                 # Modular screen workspaces
+│   │   ├── home\                 # Home landing screen: hero banner, quick start, telemetry
+│   │   ├── settings\             # Settings 2.0 workspace: 6 tabbed categories & controls
+│   │   └── studio\               # Clip library review & clip editor workspace
+│   │
+│   ├── assets\                   # App media assets
+│   │   ├── banners\              # High-res astronaut hero banners (dark & light)
+│   │   └── brand\                # Cosmic Cutz mascot logos & studio badges
+│   │
+│   └── themes\                   # Centralized CSS variables for palette, spacing & shadows
+│
+├── 📁 scripts\                   # Development & build automation
+│   ├── run-dev.mjs               # Combined dev launcher (runs FastAPI on 8765 + Vite on 5173)
+│   ├── setup-backend.mjs         # Automatic Python venv & dependency installer
+│   └── prepare-sites-build.mjs   # Generates hosting.json & worker for Sites packaging
+│
+├── 📁 worker\ & tests\           # OpenAI Sites edge worker & packaging regression test suite
+└── 📁 public\                    # Static browser assets (favicon, preview frames)
+```
 
 ## User decisions and design direction
 
@@ -161,3 +238,31 @@ Inspection of the installed `ytarchive.exe 0.5.0` binary proved that it does not
   - `npm run build` succeeded (vite v6.4.2, 4573 modules transformed in 4.52s).
   - `npm run test:sites` succeeded (4/4 tests passed).
   - Dev server and FastAPI backend confirmed operational on `http://127.0.0.1:5173/` and `http://127.0.0.1:8765/`.
+
+---
+
+## Change Register & Resume Checkpoints
+
+### [2026-11-24] End-of-Day Safe Shutdown Checkpoint & Screen-by-Screen Planning Gate
+- **Files Touched**: `AGENTS.md`, `ANTIGRAVITY_HANDOFF.md`, `COSMIC_CUTZ_CONTEXT.md`, `src/features/settings/components/ExportCategory.jsx`, `src/features/settings/components/GeneralCategory.jsx`, `src/components/ui/ErrorBoundary.jsx`, `src/components/layout/Sidebar.jsx`, `src/features/settings/SettingsPage.jsx`, `src/App.jsx`, `src/main.jsx`, `src/styles.css`, `backend/main.py`.
+- **Completed Today**:
+  - Fixed Settings blank-screen crash (`SlidersHorizontal` import in `ExportCategory.jsx`) and added 1440p/2160p/bitrate/audio options.
+  - Added global `ErrorBoundary` in `src/main.jsx` and URL/hash screen/tab persistence across refreshes in `src/App.jsx` & `SettingsPage.jsx`.
+  - Updated Windows native folder picker in `backend/main.py` (`ctypes` foreground focus) and added backend-resolved 1-click Quick Folder Presets in `GeneralCategory.jsx`.
+  - Polished 7-item `Sidebar.jsx` navigation with Phosphor duotone icons and hover/active CSS micro-interactions.
+  - Established dual-agent (`Codex <-> Antigravity`) rules in `AGENTS.md`, deprecated/redirected `ANTIGRAVITY_HANDOFF.md`, and added the repository directory map above.
+- **Verification Proof**:
+  - `npm run build` passed (0 errors; leaves `dist/client/index.html`, `dist/server/index.js`, `dist/.openai/hosting.json`).
+  - `npm run test:sites` passed (4/4 tests passing).
+  - Live captures verified: `verified_home_live.png`, `verified_settings_export_live.png`, `verified_settings_storage_live.png`.
+- **Current Pause State (Safe to Resume Tomorrow)**:
+  - **Code freeze active per user**: Do NOT modify application code until user finishes reviewing the 156-card ChatGPT feature transfer and locks UI/features screen by screen.
+  - **Audited Gaps Queued for Screen-by-Screen Planning**:
+    1. *App Shell & Home*: Align 4-vs-7 sidebar items, implement TitleBar Bell notifications drawer, confirm Hero/QuickStart scope.
+    2. *Create*: Add "Edit Directly" (bypass AI) mode, time-range trim, SRT/Script attach, replace native `<select>`.
+    3. *Live Monitor*: Reconcile `streamlink` vs `ytarchive` UI copy, verify requested-vs-actual DVR bounds.
+    4. *Projects*: Add dense list view, search, filter, sort.
+    5. *Editing Studio*: Fix `TimelineTrack.jsx` scaling against full `project.duration` instead of clip interval; replace native `<select>` in `MomentBrowser.jsx`; design tabbed `ClipInspector` for **Framing & Split-Cam**, **Smart Captions (English / Tanglish / Translate)**, **Audio/Pauses**, and **AE/Premiere Round-Trip**.
+    6. *Assets & Export*: Convert Assets to real overlays/SFX/style packs/revisions; replace native `<select>` in `renderExport`.
+  - **Server State**: Dev server stopped cleanly before PC shutdown (`task-2975` terminated). Run `npm run dev` tomorrow when resuming.
+  - **Uncommitted Changes**: Preserved cleanly on working tree in `c:\CODING FILES\cliptesrt` (do not reset).

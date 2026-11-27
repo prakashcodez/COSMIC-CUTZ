@@ -14,7 +14,7 @@ if (!existsSync(python)) {
 }
 
 const children = [
-  ["engine", spawn(python, ["-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8765"], { cwd: root, stdio: "inherit" })],
+  ["engine", spawn(python, ["-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8765", "--reload"], { cwd: root, stdio: "inherit" })],
   ["ui", spawn(process.execPath, [vite, "--host", "127.0.0.1"], { cwd: root, stdio: "inherit" })],
 ];
 

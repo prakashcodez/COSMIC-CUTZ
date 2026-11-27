@@ -1,10 +1,16 @@
-# Cosmic Cutz — Antigravity Project Handoff
+# Cosmic Cutz — Antigravity Project Handoff (DEPRECATED & REDIRECTED)
 
-Updated: 2026-11-21  
-Workspace: C:\CODING FILES\cliptesrt  
-Primary purpose: give a future Antigravity session the product brief, actual implementation map, evidence, limits, and next steps without needing the chat history.
+> [!IMPORTANT]
+> **This file is deprecated.** Per the dual-agent collaboration rule in `AGENTS.md`, both **OpenAI Codex** and **Google Antigravity** must read and update **`COSMIC_CUTZ_CONTEXT.md`** as the sole, canonical living project context and change register. Do not consult or maintain separate handoff notes here.
 
-## Read this first
+---
+
+### Canonical Document Location:
+👉 **[COSMIC_CUTZ_CONTEXT.md](file:///c:/CODING%20FILES/cliptesrt/COSMIC_CUTZ_CONTEXT.md)**
+
+---
+
+*Historical archive contents retained below for provenance only:*
 
 This is the current handoff for the existing Cosmic Cutz workspace. Before editing, also read AGENTS.md, README.md, and the relevant source files. Preserve the user's existing work: the working tree is already modified and contains uncommitted implementation files. Do not run destructive cleanup, reset, or rename the workspace. The folder name is intentionally still cliptesrt.
 

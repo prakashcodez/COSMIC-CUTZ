@@ -20,8 +20,11 @@ const json = (method, body) => ({
 export const api = {
   health: () => request("/health"),
   diagnostics: () => request("/diagnostics"),
+  systemMetrics: () => request("/system/metrics"),
   settings: () => request("/settings"),
   saveSettings: (body) => request("/settings", json("PUT", body)),
+  clearCache: () => request("/settings/clear-cache", { method: "POST" }),
+  browseFolder: () => request("/settings/browse-folder", { method: "POST" }),
   projects: async () => (await request("/projects")).projects,
   project: (id) => request(`/projects/${encodeURIComponent(id)}`),
   importFile: async (file, title = "") => {
